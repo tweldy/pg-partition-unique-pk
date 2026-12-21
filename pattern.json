@@ -1,0 +1,96 @@
+{
+  "id": "pg-partition-unique-pk",
+  "version": "0.1",
+  "status": "draft",
+  "date_validated": "2026-11-17",
+  "environment_validated": {
+    "primary_stack": "PostgreSQL 16.14 on AWS RDS",
+    "components": [
+      "PostgreSQL 16.14",
+      "AWS RDS db.m6in.4xlarge"
+    ]
+  },
+  "problem_shape": "Converting a PostgreSQL table with a declared unique primary key into a range-partitioned table, where the partition column is not the existing PK column.",
+  "applies_when": [
+    "I have a large PostgreSQL table with a unique primary key and I want to partition it.",
+    "I want to partition a table by a date column but the existing PK isn't that column.",
+    "I need rolling retention on a PostgreSQL table where old partitions are dropped and new ones are added, and the table has a logical unique key that must be preserved.",
+    "My PostgreSQL vacuum / maintenance operations are blocking production because the table is too large to maintain atomically."
+  ],
+  "does_not_apply_when": [
+    "The table is small (under ~10 GB).",
+    "No actual unique constraint or PK is declared on the table.",
+    "You need partitioning for query-speed rather than maintenance-isolation.",
+    "The database is not PostgreSQL (CockroachDB, YugabyteDB, Citus, etc.)."
+  ],
+  "approach_summary": "Create a new partitioned table in parallel with a composite PK that includes the partition column. Batch-copy data from old to new. Rename to cut over. Install daily partition-create and partition-drop maintenance jobs, with the drop operation gated by downstream preservation.",
+  "required_decisions": [
+    {
+      "decision": "Which column is the partition column",
+      "informs": ["query filter patterns", "retention logic"],
+      "default": "The column most of your WHERE clauses filter on and most of your retention logic operates against"
+    },
+    {
+      "decision": "Partition granularity (day, week, month)",
+      "informs": ["ingest volume", "retention window", "maintenance cadence"],
+      "default": "Daily if ingest > ~1 GB/day; monthly otherwise"
+    },
+    {
+      "decision": "Retention window",
+      "informs": ["business requirement for hot access", "archive strategy"],
+      "default": "7 or 30 days in the hot table; older data archived or dropped separately"
+    },
+    {
+      "decision": "How to handle FKs from other tables",
+      "informs": ["number of FK references to the single-column PK", "FK criticality"],
+      "default": "Audit all FKs before starting; if many exist, reconsider this pattern"
+    }
+  ],
+  "verification_steps": [
+    {
+      "step": "Row-count equivalence between old and new tables",
+      "expect": "Counts match after migration (minus any explicit retention window compression)"
+    },
+    {
+      "step": "Representative sample equivalence for 100 primary-key values",
+      "expect": "Same rows returned by SELECT on old and new (with composite WHERE on new)"
+    },
+    {
+      "step": "Partition inventory query returns expected set",
+      "expect": "pg_inherits lists one child per partition defined"
+    },
+    {
+      "step": "Partition-create job dry run; then re-run",
+      "expect": "Tomorrow's partition appears on first run; no error or duplicate on second run (idempotent)"
+    },
+    {
+      "step": "Partition-drop job dry run against a scratch partition",
+      "expect": "Partition is dropped; parent table still intact"
+    }
+  ],
+  "gotchas_ref": "gotchas.md",
+  "portability_ref": "portability.md",
+  "edge_cases_not_covered": [
+    "Multi-column partition keys",
+    "Hash partitioning (see pg-partition-hash — not yet written)",
+    "Tables with triggers referencing single-column PK",
+    "Zero-downtime migration via logical replication (see pg-migration-logical-replication — not yet written)"
+  ],
+  "related_patterns": [
+    "pg-row-width-reduction (not yet written)",
+    "pg-partition-hash (not yet written)",
+    "airflow-gated-partition-drop (not yet written)"
+  ],
+  "references_ref": "references.md",
+  "authors": [
+    {
+      "name": "TJ Weldy",
+      "role": "hypothesis, environment experience, nomination of this pattern as first example"
+    },
+    {
+      "name": "Claude (Anthropic Opus 4.7)",
+      "role": "prose, structure, DDL and SQL draft construction"
+    }
+  ],
+  "license": "CC0-1.0"
+}
