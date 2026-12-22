@@ -12,6 +12,11 @@ External documentation and tools that this pattern depends on or recommends.
   Used by the partition-maintenance SQL to enumerate partitions.
 - **ALTER TABLE ... DETACH PARTITION CONCURRENTLY** — https://www.postgresql.org/docs/current/sql-altertable.html
   PostgreSQL 14+ feature that allows partition detachment without an AccessExclusiveLock. Relevant to Gotcha G3.
+- **Explicit locking** — https://www.postgresql.org/docs/current/explicit-locking.html
+  Lock mode conflict matrix. Grounds Gotcha G3's corrected claim about what DROP TABLE actually does.
+- **Dependency tracking** — https://www.postgresql.org/docs/current/ddl-depend.html
+  How PostgreSQL tracks object dependencies, including the OID-vs-name distinction that makes rename cutover non-trivial. Grounds Approach step 3 and Gotcha G7.
+- **pg_depend / pg_rewrite / pg_trigger catalogs** — system catalogs queried by `examples/verification.sql` section 3 to inventory OID-bound dependents.
 
 ## Tools referenced in the pattern
 
@@ -40,12 +45,20 @@ External documentation and tools that this pattern depends on or recommends.
 - **TimescaleDB** — https://www.timescale.com/
   PostgreSQL extension specifically for time-series workloads. For time-partitioned data, TimescaleDB's "hypertables" automate many of the operations in this pattern. Worth evaluating as an alternative if your workload is time-series specifically.
 
-## Related patterns in this library (planned)
+## Related patterns in this library
 
-- `pg-row-width-reduction` — for the "wide table" problem that often co-occurs with "large table"
-- `pg-partition-hash` — for hash-partitioned workloads
-- `pg-migration-logical-replication` — zero-downtime migration via pglogical or native logical replication
-- `airflow-gated-partition-drop` — the orchestration pattern for safely gating partition-drop on downstream preservation
+Published or scaffolded (go read these too):
+
+- [`tweldy/pg-cdc-triggers`](https://github.com/tweldy/pg-cdc-triggers) — Layer 1 capture pattern. Produces events into a sink table that may itself be built using THIS pattern.
+- [`tweldy/pg-partition-mgmt`](https://github.com/tweldy/pg-partition-mgmt) — metadata-driven per-tenant partition management on an ALREADY-partitioned table. Composes with this pattern: if the parent needs to BE partitioned first, apply this pattern, then register the result in `pg-partition-mgmt`'s `managed_partitions` config.
+- [`tweldy/system-patterns`](https://github.com/tweldy/system-patterns) — methodology framework, pattern catalog, cross-cutting principles.
+
+Planned:
+
+- `pg-row-width-reduction` — for the "wide table" problem that often co-occurs with "large table".
+- `pg-partition-hash` — for hash-partitioned workloads.
+- `pg-migration-logical-replication` — zero-downtime migration via pglogical or native logical replication. Where the live-migration mechanism (OQ-01) would eventually live.
+- `airflow-gated-partition-drop` — the orchestration pattern for safely gating `drop_partition_older_than_retention` on downstream preservation.
 
 ## What is NOT referenced here
 

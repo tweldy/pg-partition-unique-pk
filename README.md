@@ -28,17 +28,17 @@ This is a **Layer 0 — Database infrastructure** pattern from the system-patter
 
 ## Status
 
-**Early draft.** The pattern has been authored but has pending revisions from a 2026-11-29 independent review (preserved in the parent system-patterns repo at `reviews/2026-11-29-ginny-gpt-6/`). Specifically:
+**Early draft, revision 0.2** (2026-12-21). T01-T07 technical findings from the 2026-11-29 independent review (preserved in the parent system-patterns repo at `reviews/2026-11-29-ginny-gpt-6/`) have been addressed in this revision:
 
-- T01: ID uniqueness invariant was unstated. Compound PK is sequence-issued uniqueness under controlled writes, not DB-enforced global uniqueness. **Revision pending.**
-- T02: Concurrent writes during backfill/cutover unspecified. The original implementation's mechanism is not reliably recalled; this will be labeled as an explicit open question in a subsequent revision rather than fabricated. **Revision pending.**
-- T03: OID-bound dependency handling omitted (views, FKs, triggers, rules, prepared statements). **Revision pending.**
-- T04: `drop_old_partition_if_safe()` name implies an invariant the code does not establish. Rename + fail-closed + retention-release authorization. **Revision pending.**
-- T05: Specific PostgreSQL claims need correction or retraction (G3 lock-behavior overgeneralization, G4 `pg_stat_statements` claim unsupported, INSERT...SELECT lock claim, size thresholds mislabeled). **Revision pending.**
-- T06: Time-zone, schema-qualification, catalog-based partition bounds. **Revision pending.**
-- T07: Missing artifacts (`examples/migration.py`, `examples/verification.sql`), status contradictions, RDS mislabel in `portability.md`. **Revision pending.**
+- **T01 — Uniqueness invariant (INV-01) stated explicitly.** Compound PK establishes tuple uniqueness; global `id` uniqueness depends on sequence discipline (see `PATTERN.md` "The uniqueness invariant" and gotcha G6). **Addressed.**
+- **T02 — Live-write migration scoped out explicitly as OQ-01.** Published migration path is offline-only with a declared write-freeze precondition. Original implementation's live-migration mechanism is not reproduced here deliberately. **Addressed (scope-reduced).**
+- **T03 — OID-bound dependent-object retargeting.** New Approach step 3; `examples/verification.sql` section 3 inventories dependents from `pg_depend` / `pg_rewrite` / `pg_trigger`; gotcha G7 documents the failure mode. **Addressed.**
+- **T04 — `drop_old_partition_if_safe` renamed** to `drop_partition_older_than_retention`; `WHEN others` catch-all removed; retention-release authorization doctrine added to `PATTERN.md`. **Addressed.**
+- **T05 — PG claim corrections.** G3 rewritten (DROP blocks, does not kill readers); G4 retracted (`pg_stat_statements` normalization claim unsupported); INSERT...SELECT lock claim removed; size thresholds labeled as heuristics / opinions. **Addressed.**
+- **T06 — UTC anchoring, schema-qualified identifiers.** `partition-maintenance.sql` now uses `(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::DATE` and `%I.%I`; gotchas G8 and G9 added. **Addressed.**
+- **T07 — Missing artifacts restored.** `examples/migration.py` and `examples/verification.sql` now exist; `portability.md` RDS mislabel corrected; `pattern.json` evidence-status field added; `date_validated` renamed to `date_drafted`. **Addressed.**
 
-Do not treat the current content as production-ready. Watch commits as revisions land, or check the parent system-patterns repo's dispositions file for cross-repo pointers.
+**Still not production-ready** despite T01-T07 being addressed. The published files have not been re-executed end-to-end from this repository against a fresh PostgreSQL instance. Evidence status in `pattern.json` is `author_reported`; promote to `reproduced_locally` only after that reproduction run succeeds. See the parent `system-patterns` repo's `dispositions.json` for cross-repo tracking of the full review methodology (M01/A02/A03 findings addressed in the parent repo's `PRINCIPLES.md` P23/P24/P25).
 
 ## Contributing
 

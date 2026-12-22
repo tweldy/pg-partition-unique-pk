@@ -1,37 +1,47 @@
 # Portability — pg-partition-unique-pk
 
-## Stacks tested
+Portability claims are scoped per the `A03` dimensions-of-portability taxonomy (see parent `system-patterns` repo, principle P25):
 
-### Primary: PostgreSQL 16.14
+- `deployment_portability`: same technology on alternative infrastructure (e.g., PostgreSQL on RDS vs. self-hosted Postgres).
+- `technology_portability`: replace implementation technology while preserving externally visible behavior (e.g., Postgres → MySQL).
+- `architectural_portability`: replace the surrounding ecosystem of interacting services while preserving required capabilities.
 
-- Validated on: self-hosted PostgreSQL 16.14 running on AWS RDS db.m6in.4xlarge
-- Status: approach confirmed. DDL in `examples/ddl.sql` runs without modification. Partition management via plain SQL functions works as documented.
-- Test procedure: created a scratch schema, replicated the pattern end-to-end on a 1M-row table, verified row-count equivalence and partition inventory, exercised partition-create and partition-drop operations.
+Each stack test exercises one specific dimension; two stacks that differ only in minor version do not demonstrate deployment portability, let alone technology portability.
 
-### Secondary: NOT YET VALIDATED
+## Stacks drafted against
 
-The pattern is nominally portable to:
+### PostgreSQL 16.14 on AWS RDS (managed service)
 
-- PostgreSQL 13.x, 14.x, 15.x — minor DDL syntax tweaks may apply; approach is identical.
-- PostgreSQL 17.x — minor conveniences (improved `CREATE TABLE ... PARTITION BY` ergonomics) but no breaking changes expected.
-- Amazon Aurora PostgreSQL-compatible — partitioning behavior is PostgreSQL-equivalent; should port cleanly.
-- Google Cloud SQL for PostgreSQL — same.
-- Azure Database for PostgreSQL — same.
-- On-premises PostgreSQL — same.
+- **Dimension exercised:** **none proven.** This is the single stack the pattern was drafted against. It is not a portability demonstration on its own.
+- **Infrastructure:** AWS RDS db.m6in.4xlarge instance class, RDS-managed PostgreSQL 16.14. RDS is a managed service, not self-hosted; this detail was mislabeled in an earlier revision and corrected.
+- **Status:** approach drafted, DDL in `examples/ddl.sql` is believed to run without modification (not re-verified end-to-end against a fresh RDS instance from the published files).
+- **Reproduction procedure used (reported):** created a scratch schema, replicated the pattern end-to-end on a table with meaningful volume, verified row-count equivalence and partition inventory, exercised partition-create and partition-drop operations.
+- **Evidence status:** `author_reported`. Promote to `reproduced_locally` only after the published files produce an end-to-end working migration against a fresh RDS instance.
 
-None of the above have been empirically verified. Until they are, the "portability claim" is a hypothesis, not a demonstration.
+### Everything else: NOT YET DEMONSTRATED
 
-## Portability proof requirement (per P18)
+The pattern is nominally portable along the `deployment_portability` dimension to:
 
-This pattern will be considered portable after it has been demonstrated end-to-end on at least two of the following combinations, with the reproduction procedure documented:
+- PostgreSQL 16.x on other managed services (Aurora PostgreSQL, Cloud SQL, Azure Database for PostgreSQL).
+- PostgreSQL 16.x self-hosted (bare-metal or VM).
+- PostgreSQL 13.x, 14.x, 15.x on any infrastructure — minor DDL syntax adjustments may apply; approach is identical.
+- PostgreSQL 17.x — minor conveniences, no breaking changes expected.
 
-1. PostgreSQL 16.x on AWS RDS (primary — DONE)
-2. PostgreSQL 15.x on Google Cloud SQL or Azure Database (not yet)
-3. PostgreSQL 14.x on Amazon Aurora (not yet)
-4. PostgreSQL 13.x on-premises / self-hosted (not yet)
-5. PostgreSQL 17.x on any of the above (not yet)
+**None of the above have been empirically verified.** Until they are, the portability claim remains a hypothesis, not a demonstration.
 
-Community contribution for any of the above would move the pattern from "nominally portable" to "demonstrated portable."
+**Technology portability (Postgres → non-Postgres) is not claimed.** The partition-column-in-PK requirement is a PostgreSQL-specific constraint; other engines have different uniqueness-under-partitioning rules.
+
+**Architectural portability is not meaningfully discussable at this pattern's layer.** This is a Layer 0 pattern (database-internal shape change); it is consumed by Layer 1 capture patterns, which is where architectural choices appear.
+
+## Portability proof requirement (per parent-repo P18, P24, P25)
+
+**Deployment portability is considered demonstrated** after the pattern has been end-to-end reproduced on at least two distinct infrastructure variants, with the reproduction procedure documented and the result independently verifiable:
+
+1. PostgreSQL 16.x on AWS RDS (primary environment — needs re-run from published files to count)
+2. PostgreSQL 16.x self-hosted or on a different managed service (not yet)
+3. PostgreSQL 15.x on any infrastructure (not yet)
+
+Community contribution for any of the above would move the deployment-portability claim from "nominally portable" to "demonstrated portable on N stacks."
 
 ## Known non-portability
 
@@ -44,15 +54,17 @@ Community contribution for any of the above would move the pattern from "nominal
 When testing against a new stack, run:
 
 1. Create a test database on the target stack.
-2. Create a source table matching the shape in `examples/ddl.sql` (comments mark the shape parts).
-3. Load a representative data volume (at least 100k rows; 1M+ is better).
-4. Follow the migration procedure: create partitioned table, batch-copy, cut over.
-5. Run the verification queries from `../PATTERN.md` section "Verification."
-6. Exercise the partition-management operations (create tomorrow's partition, drop oldest).
-7. Document the result in a new section of this file.
+2. Apply `examples/ddl.sql` to create the partitioned table + initial partitions.
+3. Create a source (non-partitioned) table with the same column shape; load a representative data volume (at least 100k rows; 1M+ is better).
+4. Follow the migration procedure in `examples/migration.py` (offline-only; write-freeze the source first).
+5. Run the verification queries from `examples/verification.sql`.
+6. Exercise the partition-management operations in `examples/partition-maintenance.sql` (create tomorrow's partition, drop oldest).
+7. Document the result in a new section of this file, including PostgreSQL version, infrastructure, exact commands, and any deltas from the published files.
 
 If any step fails or behaves differently from PG 16.14, document the delta.
 
 ## Status
 
-The portability claim is currently **"validated on 1 stack, nominally portable to several more."** When the second stack validation lands, the status becomes "demonstrated portable (2 stacks)."
+Current deployment-portability status: **drafted against 1 stack, no independent reproduction of the published files, nominally portable to several more PostgreSQL versions and infrastructure variants.**
+
+When the first independent reproduction lands, the status becomes "demonstrated on 1 stack via published files." When the second independent reproduction on a different infrastructure variant lands, the status becomes "deployment-portability demonstrated (2 stacks)."

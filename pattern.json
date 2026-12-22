@@ -1,15 +1,19 @@
 {
   "id": "pg-partition-unique-pk",
-  "version": "0.1",
-  "status": "draft",
-  "date_validated": "2026-11-17",
-  "environment_validated": {
-    "primary_stack": "PostgreSQL 16.14 on AWS RDS",
+  "version": "0.2",
+  "status": "early-draft",
+  "scope": "offline-migration-only",
+  "date_drafted": "2026-11-17",
+  "date_last_revised": "2026-12-21",
+  "environment_drafted_against": {
+    "primary_stack": "PostgreSQL 16.14 on AWS RDS (managed service)",
     "components": [
       "PostgreSQL 16.14",
       "AWS RDS db.m6in.4xlarge"
     ]
   },
+  "evidence_status": "author_reported",
+  "evidence_notes": "The pattern reproduces a shape the author ran against the stated environment, with prose + example scripts reconstructed for publication. The reconstruction has not been re-executed end-to-end against a fresh RDS instance from this repository's files alone. Promote evidence_status to reproduced_locally only after that run succeeds.",
   "problem_shape": "Converting a PostgreSQL table with a declared unique primary key into a range-partitioned table, where the partition column is not the existing PK column.",
   "applies_when": [
     "I have a large PostgreSQL table with a unique primary key and I want to partition it.",
@@ -18,12 +22,38 @@
     "My PostgreSQL vacuum / maintenance operations are blocking production because the table is too large to maintain atomically."
   ],
   "does_not_apply_when": [
-    "The table is small (under ~10 GB).",
+    "The table is small enough that per-table maintenance operations complete without operational impact. The pattern justifies its cost against operational pain, not against table size on its own.",
     "No actual unique constraint or PK is declared on the table.",
     "You need partitioning for query-speed rather than maintenance-isolation.",
+    "The source table is actively written during migration. See open_questions.live_migration.",
     "The database is not PostgreSQL (CockroachDB, YugabyteDB, Citus, etc.)."
   ],
-  "approach_summary": "Create a new partitioned table in parallel with a composite PK that includes the partition column. Batch-copy data from old to new. Rename to cut over. Install daily partition-create and partition-drop maintenance jobs, with the drop operation gated by downstream preservation.",
+  "required_invariants": [
+    {
+      "id": "INV-01",
+      "name": "sequence-issued ID uniqueness under controlled writes",
+      "statement": "The compound PK (id, created_at) establishes uniqueness of the (id, created_at) tuple. It does NOT establish global uniqueness of id across partitions on its own. The practical uniqueness of id comes from a database SEQUENCE that supplies default values for id at insert time; uniqueness holds only while every writer takes id from that sequence.",
+      "what_breaks_it": [
+        "Explicit id values supplied by the application (ON CONFLICT upserts, bulk imports, data loads from another system) rather than DEFAULT nextval()",
+        "Sequence reset (ALTER SEQUENCE ... RESTART), cycle (CYCLE option), or manual setval() landing below the current high-water mark",
+        "A second writer process that uses its own id source (another sequence, a UUID, an application-side counter)",
+        "A pg_dump restore where OWNED BY linkage is broken and the sequence does not resume from the restored data's high-water mark",
+        "A logical replica or restored backup where the sequence is behind the data"
+      ],
+      "verification": "Attempt to INSERT the same id twice with different created_at values. Both inserts succeed. This is the invariant failure case that the sequence discipline prevents in production. See gotchas.md G6 for the full test."
+    }
+  ],
+  "open_questions": [
+    {
+      "id": "OQ-01",
+      "name": "live-write migration protocol",
+      "statement": "The pattern as published addresses offline migration only (write freeze, batch copy, rename cutover). The author's original production implementation included a mechanism for intervening writes during backfill and cutover; that mechanism is not reliably recalled and is not reproduced here to avoid fabrication. A clean-room live-migration design is deferred to a future version.",
+      "surface_area": "Steps 3-4 of the approach (batched copy, rename cutover) assume no writes against the source table during the window from 'first batch copy begins' to 'rename completes'. Running the pattern as published against a table under live writes will silently drop rows inserted after their batch has been copied.",
+      "mitigation_today": "Declare a write freeze on the source table for the duration of batch copy + rename. Enforce via application-level pause OR PostgreSQL REVOKE INSERT/UPDATE/DELETE on the source role. Resume writes only against the new (renamed-into-place) table.",
+      "revisit_when": "Original mechanism recovered OR a clean-room design is independently validated under sustained concurrent workload. Preserved in parent repo FUTURE_VERSIONS.md under 'Live-migration mechanism for pg-partition-unique-pk'."
+    }
+  ],
+  "approach_summary": "Create a new partitioned table in parallel with a composite PK that includes the partition column. Freeze writes on the source. Batch-copy data. Inventory and plan to recreate every object that depends on the old relation by OID (views, triggers on the relation, FKs pointing at the relation, rules, publications, materialized views). Rename to cut over. Recreate dependents against the new (now renamed-into-place) table. Install daily partition-create and partition-drop maintenance jobs, where the drop operation is called only by an orchestrator that has independently confirmed the partition's data has reached its downstream durable store.",
   "required_decisions": [
     {
       "decision": "Which column is the partition column",
@@ -33,12 +63,12 @@
     {
       "decision": "Partition granularity (day, week, month)",
       "informs": ["ingest volume", "retention window", "maintenance cadence"],
-      "default": "Daily if ingest > ~1 GB/day; monthly otherwise"
+      "default_heuristic": "Daily if ingest is roughly ~1 GB/day or larger OR retention is under ~30 days; monthly otherwise. These are opinions from one environment, not measured thresholds."
     },
     {
       "decision": "Retention window",
       "informs": ["business requirement for hot access", "archive strategy"],
-      "default": "7 or 30 days in the hot table; older data archived or dropped separately"
+      "default_heuristic": "7 or 30 days in the hot table; older data archived or dropped separately. Heuristic only; depends entirely on access-pattern and compliance requirements."
     },
     {
       "decision": "How to handle FKs from other tables",
@@ -49,47 +79,75 @@
   "verification_steps": [
     {
       "step": "Row-count equivalence between old and new tables",
-      "expect": "Counts match after migration (minus any explicit retention window compression)"
+      "expect": "Counts match after migration (minus any explicit retention window compression)",
+      "implementation_ref": "examples/verification.sql section 1"
     },
     {
       "step": "Representative sample equivalence for 100 primary-key values",
-      "expect": "Same rows returned by SELECT on old and new (with composite WHERE on new)"
+      "expect": "Same rows returned by SELECT on old and new (with composite WHERE on new)",
+      "implementation_ref": "examples/verification.sql section 2"
+    },
+    {
+      "step": "Dependent-object retargeting check",
+      "expect": "Every view, trigger, FK, rule, publication, materialized view that referenced the old relation now references the new relation (or has been explicitly recreated). No dangling references.",
+      "implementation_ref": "examples/verification.sql section 3"
     },
     {
       "step": "Partition inventory query returns expected set",
-      "expect": "pg_inherits lists one child per partition defined"
+      "expect": "pg_inherits lists one child per partition defined",
+      "implementation_ref": "examples/verification.sql section 4"
     },
     {
       "step": "Partition-create job dry run; then re-run",
-      "expect": "Tomorrow's partition appears on first run; no error or duplicate on second run (idempotent)"
+      "expect": "Tomorrow's partition appears on first run; no error or duplicate on second run (idempotent)",
+      "implementation_ref": "examples/partition-maintenance.sql create_next_day_partition"
     },
     {
       "step": "Partition-drop job dry run against a scratch partition",
-      "expect": "Partition is dropped; parent table still intact"
+      "expect": "Partition is dropped; parent table still intact",
+      "implementation_ref": "examples/partition-maintenance.sql drop_partition_older_than_retention"
+    },
+    {
+      "step": "INV-01 negative test: insert same id twice with different created_at",
+      "expect": "Both inserts succeed (invariant demonstrated: PK does not enforce global id uniqueness; sequence discipline does).",
+      "implementation_ref": "gotchas.md G6"
     }
+  ],
+  "known_failures": [
+    "Running the published approach against a table under live writes: silent row loss (see OQ-01)",
+    "Explicit id values bypassing the sequence: duplicate id across partitions (see INV-01)",
+    "Rename cutover without recreating dependent views, triggers, rules, materialized views: dangling references on the old relation OID (see PATTERN.md Approach step 4)"
   ],
   "gotchas_ref": "gotchas.md",
   "portability_ref": "portability.md",
   "edge_cases_not_covered": [
     "Multi-column partition keys",
     "Hash partitioning (see pg-partition-hash — not yet written)",
-    "Tables with triggers referencing single-column PK",
+    "Live-write migration (see open_questions.live_migration)",
     "Zero-downtime migration via logical replication (see pg-migration-logical-replication — not yet written)"
   ],
   "related_patterns": [
-    "pg-row-width-reduction (not yet written)",
-    "pg-partition-hash (not yet written)",
-    "airflow-gated-partition-drop (not yet written)"
+    "pg-cdc-triggers (sibling capture pattern; produces events into a partitioned sink that may be built using this pattern)",
+    "pg-partition-mgmt (multi-tenant partition management on an already-partitioned table; consumes a partitioned table as its input shape)",
+    "airflow-gated-partition-drop (not yet written; the orchestrator-side gate that calls drop_partition_older_than_retention)"
   ],
   "references_ref": "references.md",
   "authors": [
     {
       "name": "TJ Weldy",
-      "role": "hypothesis, environment experience, nomination of this pattern as first example"
+      "role": "hypothesis, environment experience, nomination of this pattern as first example, factual corrections after independent review"
     },
     {
       "name": "Claude (Anthropic Opus 4.7)",
-      "role": "prose, structure, DDL and SQL draft construction"
+      "role": "prose, structure, DDL and SQL draft construction, revision pass after independent review"
+    }
+  ],
+  "review_history": [
+    {
+      "reviewer": "Ginny (GPT-6, OpenAI)",
+      "date": "2026-11-29",
+      "location": "github.com/tweldy/system-patterns reviews/2026-11-29-ginny-gpt-6/",
+      "status": "T01-T07 addressed in revision 0.2 (this version); M01/A02/A03 methodology findings addressed in system-patterns PRINCIPLES P23-P25"
     }
   ],
   "license": "CC0-1.0"
